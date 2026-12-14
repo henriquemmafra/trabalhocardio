@@ -851,7 +851,13 @@ class MappingStack(Stack[Mapping]):
         ]
         if any([v > 0.1 for v in plane_angles]):
             patient = self.images[0].patient.PatientName
-            raise ValueError(f'{patient}: Plane angles differ by > 0.1 rad: {plane_angles}')
+            msg = f'{patient}: Plane angles differ by > 0.1 rad: {plane_angles}'
+            if config['MAPPING'].getboolean('AllowNonParallel', fallback=False):
+                # mapping slices are often planned individually (e.g. basal and mid);
+                # each slice is evaluated on its own, so only warn
+                logger.warning(msg)
+                return
+            raise ValueError(msg)
 
     def _set_position(self):
         def _guess_positions() -> list[float | None]:
