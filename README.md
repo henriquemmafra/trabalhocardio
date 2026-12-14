@@ -142,6 +142,25 @@ Result(sax.LV).formatted      # nicely formatted dict
 Result(maps.evaluation).json  # JSON serialization
 ```
 
+## Importing cvi42 contours
+
+Contours drawn in cvi42 (Circle Cardiovascular Imaging) can be exported as XML and converted to
+Cardiometry annotations, either in Python or from the command line.
+
+```python
+from cardiometry.io.cvi42 import read_cvi42_xml, write_annotations
+annos = read_cvi42_xml('study.xml')          # dict[SOPInstanceUID, ImageAnnotation]
+sax = SAX.from_paths(dicom_paths, annos)
+write_annotations(annos, 'annos', dicom_paths)  # annos/StudyInstanceUID/SOPInstanceUID.json
+```
+
+```bash
+cardiometry-cvi42 study.xml path/to/dicoms annos/
+```
+
+The contour name mapping is in `CVI42_NAME_MAP` (`src/cardiometry/io/cvi42.py`). Names marked
+"verify" and the pixel origin (`--offset`) still need to be checked against a real export.
+
 ## Citation
 
 If you use Cardiometry in your research, please cite:
