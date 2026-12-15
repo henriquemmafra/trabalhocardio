@@ -12,3 +12,5 @@ DICOMDIR
 *.7z
 resultados*.csv
 comparacao/
+build/
+*.egg-info/
