@@ -1,0 +1,28 @@
+[project]
+name = "vne-incor"
+version = "0.1.0"
+description = "Realce tardio virtual (virtual native enhancement) a partir de cine + mapa T1 nativo: pareamento, treino, ONNX e inferência"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.24",
+  "scipy>=1.10",
+  "pydicom>=3.0",
+  "pylibjpeg",
+  "pylibjpeg-libjpeg",
+  "onnxruntime>=1.17",
+]
+
+[project.optional-dependencies]
+treino = ["torch>=2.2", "onnx>=1.15", "onnxscript"]
+vgg = ["torchvision>=0.17"]
+figuras = ["matplotlib>=3.6"]
+
+[project.scripts]
+vne-incor = "vne_incor.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

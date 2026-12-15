@@ -1,0 +1,10 @@
+# nunca versionar dados de paciente nem modelos treinados
+*.dcm
+*.npz
+*.pt
+*.onnx
+dados/
+exames/
+modelos/
+__pycache__/
+*.egg-info/
