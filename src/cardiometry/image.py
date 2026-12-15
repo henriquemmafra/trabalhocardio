@@ -714,7 +714,8 @@ class LAXMonoplane(Stack[Image]):
         image = self[phase, 0]
         anno = cast(LAXAnnotation, image.anno[cont])
         if not anno.valve_tip:
-            logger.warning(f'{self.patient.PatientName}: {cont} in phase {phase} has no valve tip')
+            # a missing valve tip is common (e.g. CineDeck exports): the valve volume is then 0
+            logger.debug(f'{self.patient.PatientName}: {cont} in phase {phase} has no valve tip')
             return 0, 0
         p1, p2, p3 = scale(
             image.PixelSpacing,

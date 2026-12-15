@@ -233,13 +233,11 @@ class LVLAXEvaluation(FunctionEvaluation[Union['LAXMonoplane', 'LAXBiplane']]):
     @cached_property
     def M(self) -> UnitFloat:
         """myocardial mass"""
-        mass = (
-            (
-                self.image_cls.volume_by_phase(self.ED, self.epi_cont)
-                - (self.EDV - self.image_cls.valve_volume_by_phase(self.ED, self.cont))
-            ) * 1.05
-            if self.ED != -1 else nan
-        )
+        if self.ED == -1: return UnitFloat(nan, 'g')
+        epi = self.image_cls.volume_by_phase(self.ED, self.epi_cont)
+        if not epi or epi != epi:  # no epicardial contour: no mass (was negative endo volume)
+            return UnitFloat(nan, 'g')
+        mass = (epi - (self.EDV - self.image_cls.valve_volume_by_phase(self.ED, self.cont))) * 1.05
         return UnitFloat(mass, 'g')
 
 

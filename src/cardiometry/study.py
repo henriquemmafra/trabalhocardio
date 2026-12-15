@@ -147,8 +147,9 @@ def load_annotations(exam: Exam, annos_root: str) -> dict:
     return annos
 
 
-def evaluate_exam(exam: Exam, annos_root: str, lge_methods: Sequence[str] = ('5SD', 'FWHM')
-                  ) -> tuple[list[dict], list[str]]:
+def evaluate_exam(exam: Exam, annos_root: str, lge_methods: Sequence[str] = ('5SD', 'FWHM'),
+                  hct: float | None = None, synthetic_hct: bool = False,
+                  lge_auto_ref: bool = False) -> tuple[list[dict], list[str]]:
     """Run Cardiometry on all annotated series of one exam. Returns (rows, errors)."""
     from cardiometry.image import SAX, LAXMonoplane, LAXBiplane, MappingStack, LGEStack
     from cardiometry.result import Result
@@ -199,6 +200,7 @@ def evaluate_exam(exam: Exam, annos_root: str, lge_methods: Sequence[str] = ('5S
     if 'lax4ch' in lax:
         st = lax['lax4ch'][1]
         lax_ref = next((im for im in st.images if 'lv_lax_endo' in im.anno), None)  # type: ignore
+    t1_stacks: dict[str, object] = {}
     for s in by_kind['mapping']:
         maps = attempt(f'mapa {s.description}',
                        lambda: MappingStack.from_paths(s.paths, annos, lax_ref=lax_ref))
@@ -207,6 +209,7 @@ def evaluate_exam(exam: Exam, annos_root: str, lge_methods: Sequence[str] = ('5S
                            lambda: MappingStack.from_paths(s.paths, annos))
         if maps is None: continue
         mod = maps.modality.value.replace('_POST', ' pós')
+        if mod in ('T1', 'T1 pós'): t1_stacks.setdefault(mod, maps)
         g = attempt(f'{mod} global', lambda: maps.evaluation.Global())
         if g is not None and not g.is_nan:
             rows.append({'grupo': mod, 'parametro': f'{mod} global', 'valor': g.value,
@@ -227,9 +230,33 @@ def evaluate_exam(exam: Exam, annos_root: str, lge_methods: Sequence[str] = ('5S
             rows.append({'grupo': mod, 'parametro': f'{mod} AHA {seg}', 'valor': v.value,
                          'unidade': 'ms', 'serie': s.description})
 
+    if 'T1' in t1_stacks and 'T1 pós' in t1_stacks:
+        ecv = attempt('ECV', lambda: ecv_global(t1_stacks['T1'], t1_stacks['T1 pós'], hct,
+                                                 synthetic_hct))
+        if ecv is not None:
+            if ecv.get('erro'):
+                errors.append(f"ECV: {ecv['erro']}")
+            serie = 'T1 pré e pós'
+            for k, unit in (('ECV', '%'), ('Hct', '%'), ('T1 sangue', 'ms'),
+                            ('T1 pós sangue', 'ms')):
+                if ecv.get(k) is not None and not math.isnan(ecv[k]):
+                    rows.append({'grupo': 'ECV', 'parametro': k, 'valor': ecv[k], 'unidade': unit,
+                                 'serie': serie + (f" (Hct {ecv['fonte']})" if k in ('ECV', 'Hct') else '')})
+
     for s in by_kind['lge']:
         lges = attempt(f'realce {s.description}', lambda: LGEStack.from_paths(s.paths, annos))
         if lges is None: continue
+        need = {'myo_ref' for m in lge_methods if m.upper().endswith('SD')}
+        need |= {'lge_ref' for m in lge_methods if m.upper() == 'FWHM'}
+        missing = [im for im in lges.images if 'lv_myo' in im.anno
+                   and any(k not in im.anno for k in need)]
+        if missing and lge_auto_ref:
+            n = sum(auto_lge_references(im) for im in missing)
+            errors.append(f'realce: referência automática (remoto = setor de 60° mais escuro; '
+                          f'FWHM = máximo no miocárdio) em {n} corte(s)')
+        elif missing:
+            errors.append(f'realce: {len(missing)} corte(s) sem região de referência '
+                          f'({", ".join(sorted(need))}); use --realce-ref-auto ou desenhe as regiões')
         for method in lge_methods:
             r = attempt(f'realce {method}', lambda: lges.evaluation.enhancement(method))
             if r is None or r.percentage.is_nan: continue
@@ -242,6 +269,84 @@ def evaluate_exam(exam: Exam, annos_root: str, lge_methods: Sequence[str] = ('5S
         r['exame'] = exam.label
         r['study_uid'] = exam.study_uid
     return rows, errors
+
+
+# synthetic haematocrit (Treibel et al., JCMR 2016; Siemens 1.5 T MOLLI): Hct = a / T1blood[ms] + b
+SYNTHETIC_HCT = (866.0, -0.1232)
+
+
+def blood_pool_t1(stack, scale: float = 0.5) -> float:
+    """Area-weighted mean T1 of the LV blood pool: the endocardial contour shrunk to
+    `scale` of its size around its centroid, which keeps papillary muscles and partial
+    volume at the border out."""
+    from shapely.affinity import scale as shrink
+    from cardiometry.utils.geometry import rasterize_weights
+    total, weight = 0.0, 0.0
+    for im in stack.images:
+        if 'lv_endo' not in im.anno: continue
+        endo = im.anno['lv_endo'].geom
+        roi = shrink(endo, scale, scale, origin=endo.centroid)
+        img = im.get_image()
+        w = rasterize_weights(roi, img.shape)
+        total += float((img * w).sum())
+        weight += float(w.sum())
+    return total / weight if weight else math.nan
+
+
+def ecv_global(pre, post, hct: float | None = None, synthetic: bool = False) -> dict:
+    """Global ECV (%) = (1 - Hct) x (1/T1myo_post - 1/T1myo_pre) / (1/T1blood_post - 1/T1blood_pre).
+    Myocardial T1 uses Cardiometry's global value (same erosion as the maps); blood uses
+    blood_pool_t1. hct as a fraction (0.42) or percentage (42)."""
+    myo_pre, myo_post = pre.evaluation.Global().value, post.evaluation.Global().value
+    b_pre, b_post = blood_pool_t1(pre), blood_pool_t1(post)
+    out = {'T1 sangue': b_pre, 'T1 pós sangue': b_post, 'ECV': math.nan, 'Hct': math.nan}
+    if hct is not None and not math.isnan(hct):
+        h, out['fonte'] = (hct / 100 if hct > 1 else hct), 'laboratório'
+    elif synthetic and b_pre > 0:
+        a, b = SYNTHETIC_HCT
+        h, out['fonte'] = a / b_pre + b, 'sintético'
+    else:
+        out['erro'] = 'sem hematócrito (use --hematocrito ou --hct-sintetico)'
+        return out
+    d_blood = 1 / b_post - 1 / b_pre
+    if not d_blood or any(math.isnan(v) for v in (myo_pre, myo_post, d_blood)):
+        out['erro'] = 'faltam contornos de miocárdio ou de cavidade nos mapas pré ou pós'
+        return out
+    out['Hct'] = h * 100
+    out['ECV'] = (1 - h) * (1 / myo_post - 1 / myo_pre) / d_blood * 100
+    return out
+
+
+def auto_lge_references(im, sector_deg: float = 60) -> bool:
+    """Reference regions for LGE when the reader did not draw them: remote myocardium
+    (myo_ref, nSD method) = the darkest sector of the myocardium; enhancement reference
+    (lge_ref, FWHM) = the whole myocardium, whose maximum is the brightest scar."""
+    from shapely import Polygon
+    from cardiometry.annotation import Annotation
+    from cardiometry.utils.geometry import rasterize_weights
+    myo = im.anno['lv_myo'].geom
+    if myo.is_empty: return False
+    img = im.get_image()
+    c = myo.centroid
+    r = max(myo.bounds[2] - myo.bounds[0], myo.bounds[3] - myo.bounds[1])
+    best, best_mean = None, math.inf
+    for start in range(0, 360, 15):
+        angles = np.radians(np.linspace(start, start + sector_deg, 13))
+        wedge = Polygon([(c.x, c.y)] + [(c.x + r * math.cos(a), c.y + r * math.sin(a))
+                                        for a in angles])
+        roi = myo.intersection(wedge)
+        if roi.is_empty or roi.area < 4: continue
+        w = rasterize_weights(roi, img.shape)
+        if not w.sum(): continue
+        mean = float((img * w).sum() / w.sum())
+        if mean < best_mean: best, best_mean = roi, mean
+    if best is None: return False
+    if 'myo_ref' not in im.anno:
+        im._anno['myo_ref'] = Annotation(best if best.geom_type == 'Polygon'
+                                         else max(best.geoms, key=lambda g: g.area))
+    if 'lge_ref' not in im.anno:
+        im._anno['lge_ref'] = Annotation(myo)
+    return True
 
 
 COLUMNS = ['exame', 'grupo', 'parametro', 'valor', 'unidade', 'serie', 'study_uid']
@@ -289,15 +394,28 @@ def read_table(path: str) -> list[dict]:
     return out
 
 
+def read_hematocrit(path: str) -> dict[str, float]:
+    """exame;hematocrito table (percentage or fraction, decimal comma accepted)"""
+    out = {}
+    for r in read_table(path):
+        out[r['exame']] = r['valor']
+    return out
+
+
 def calculate(dicom_root: str, annos_root: str | None = None, out: str = 'resultados.csv',
-              br: bool = False, lge_methods: Sequence[str] = ('5SD', 'FWHM')) -> list[dict]:
+              br: bool = False, lge_methods: Sequence[str] = ('5SD', 'FWHM'),
+              hematocrit: dict[str, float] | None = None, synthetic_hct: bool = False,
+              lge_auto_ref: bool = False) -> list[dict]:
     annos_root = annos_root or dicom_root
+    hematocrit = hematocrit or {}
     exams = scan(dicom_root, annos_root)
     all_rows: list[dict] = []
     log: list[dict] = []
     for exam in exams:
         kinds = sorted({s.kind for s in exam.series.values() if s.kind})
-        rows, errors = evaluate_exam(exam, annos_root, lge_methods)
+        hct = hematocrit.get(exam.label, hematocrit.get(exam.study_uid))
+        rows, errors = evaluate_exam(exam, annos_root, lge_methods, hct, synthetic_hct,
+                                     lge_auto_ref)
         all_rows += rows
         print(f'{exam.label}: {len(rows)} medidas ({", ".join(kinds) or "nenhuma série contornada"})'
               + (f', {len(errors)} erro(s)' if errors else ''))
@@ -457,6 +575,12 @@ def main(argv: Iterable[str] | None = None) -> None:
                    help='métodos de realce, separados por vírgula (ex.: 5SD,6SD,FWHM)')
     c.add_argument('--excel-br', action='store_true',
                    help='CSV com ";" e vírgula decimal (Excel em português)')
+    c.add_argument('--hematocrito', help='tabela exame;hematocrito (%%) para o ECV')
+    c.add_argument('--hct-sintetico', action='store_true',
+                   help='sem hematócrito do laboratório, usa o sintético pelo T1 do sangue '
+                        '(Treibel 2016, Siemens 1,5 T MOLLI)')
+    c.add_argument('--realce-ref-auto', action='store_true',
+                   help='cria as regiões de referência do realce quando não foram desenhadas')
 
     m = sub.add_parser('modelo', help='gera uma planilha de referência vazia para preencher')
     m.add_argument('resultados')
@@ -476,7 +600,9 @@ def main(argv: Iterable[str] | None = None) -> None:
     args = p.parse_args(list(argv) if argv is not None else None)
     if args.cmd == 'calcular':
         calculate(args.dicom, args.contornos, args.saida, args.excel_br,
-                  [x.strip() for x in args.realce.split(',') if x.strip()])
+                  [x.strip() for x in args.realce.split(',') if x.strip()],
+                  read_hematocrit(args.hematocrito) if args.hematocrito else None,
+                  args.hct_sintetico, args.realce_ref_auto)
     elif args.cmd == 'modelo':
         template(args.resultados, args.saida, args.excel_br)
     else:

@@ -37,6 +37,34 @@ O programa encontra sozinho as séries contornadas e decide o que calcular:
 | Mapas T1, T1 pós e T2 | média global e segmentos AHA |
 | Realce tardio (PSIR) | % e volume de realce por 5SD e FWHM (mude com `--realce 6SD,FWHM`) |
 
+### ECV
+
+Quando o exame tem mapa T1 pré e pós contornados, sai também o ECV global:
+
+ECV = (1 − Ht) × (1/T1 miocárdio pós − 1/T1 miocárdio pré) / (1/T1 sangue pós − 1/T1 sangue pré)
+
+- O T1 do miocárdio é o valor global do Cardiometry, com a mesma margem de 5% do endo e do epi.
+- O T1 do sangue é a média dentro do contorno do endocárdio reduzido à metade, em torno do
+  centro, para deixar papilares e borda de fora. Os dois valores também vão para a tabela.
+- Hematócrito do laboratório: `--hematocrito hct.csv`, com as colunas `exame;hematocrito`
+  (em % ou fração).
+- Sem hematócrito: `--hct-sintetico` usa Ht = 866,0 / T1 sangue − 0,1232 (Treibel et al.,
+  JCMR 2016; Siemens 1,5 T, MOLLI). A coluna `serie` informa se o Ht foi do laboratório ou
+  sintético.
+
+### Realce tardio
+
+O método é o do Cardiometry (nSD a partir do miocárdio remoto e FWHM a partir do máximo do
+realce). Cada um precisa de uma região de referência no corte: `myo_ref` (remoto) para o nSD e
+`lge_ref` (realce) para o FWHM. Se o export não trouxer essas regiões, `--realce-ref-auto` cria:
+
+- remoto: o setor de 60° do miocárdio com o sinal médio mais baixo;
+- realce: o próprio miocárdio (o FWHM usa o máximo dentro dele).
+
+A referência automática do FWHM é sensível a qualquer pixel de sangue que fique dentro do
+contorno do miocárdio, porque o máximo sobe. Para o artigo, o ideal é o leitor desenhar as
+regiões, e a referência automática fica para conferência.
+
 Também sai um `resultados_log.csv`, com o que foi calculado em cada exame e o motivo de qualquer
 medida que faltou. Por exemplo, os segmentos AHA dos mapas precisam do VE contornado no
 cine 4C (para saber se o corte é basal, médio ou apical) e do ponto de inserção do VD no mapa.
@@ -78,6 +106,9 @@ Por padrão, só entram parâmetros com pelo menos 3 exames; mude com `--min-n`.
 - Reconhece o T1 pós-contraste por descrições em português ("POS GD", "pós").
 - Aceita exames anonimizados sem nome ou data de nascimento.
 - Corrige o FAC do VD no eixo longo: o original pedia atributos que não existiam.
+- No eixo longo, a massa do VE só sai quando há epicárdio contornado. O original dava massa
+  negativa nesses casos.
+- Valva sem ponta marcada (o CineDeck não marca) deixou de gerar aviso: o volume da valva fica zero.
 - Importa contornos do cvi42 (`cardiometry-cvi42`), mas essa parte ainda não foi validada
   com um export real.
 

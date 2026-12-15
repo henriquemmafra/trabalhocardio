@@ -121,7 +121,9 @@ def make_exam(root, annos, rng=None, lax=False):
 
     # post-contrast T1 map, Portuguese description
     t1p = generate_uid()
-    img = np.zeros((N, N)); img[:] = 450
+    yy, xx = np.mgrid[:N, :N]
+    rr = np.hypot(xx + .5 - c, yy + .5 - c)
+    img = np.full((N, N), 450.0); img[rr <= 18] = 300
     sop = write_dicom(os.path.join(root, 'exame01', 't1pos.dcm'), study, t1p,
                       'MAPA T1 SA POS GD >700_MOCO_T1', img, z=10,
                       image_type=['DERIVED', 'PRIMARY', 'T1 MAP', 'T1'])
