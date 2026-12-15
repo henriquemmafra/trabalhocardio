@@ -246,7 +246,7 @@ class LVLAXEvaluation(FunctionEvaluation[Union['LAXMonoplane', 'LAXBiplane']]):
 class RVLAXEvaluation:
     cont = 'rv_lax_endo'
     epi_cont = 'rv_lax_epi'
-    result = ['EDAREA', 'ESAREA', 'FAC']
+    result = ['MAXAREA', 'MINAREA', 'FAC']  # upstream listed EDAREA/ESAREA, which do not exist
 
     def __init__(self, image_cls: 'LAXMonoplane') -> None:
         self.image_cls = image_cls

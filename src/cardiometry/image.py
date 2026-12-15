@@ -52,8 +52,8 @@ class Patient:
         PatientSize (float, optional): Length or size of the Patient, in meters. Defaults to nan.
         PatientWeight (float, optional): Weight of the Patient, in kilograms. Defaults to nan.
     """
-    PatientName: str
-    PatientBirthDate: str
+    PatientName: str = ''       # anonymised exams may omit name and birth date
+    PatientBirthDate: str = ''
     PatientSex: str = 'O'
     PatientAge: int | float = nan
     PatientSize: float = nan
@@ -381,7 +381,7 @@ class Mapping(Image):
     def _guess_modality(self) -> Modality:
         if 'T2' in self.ImageType or 'T2 Map' in self.ImageType:
             return Modality.T2
-        if 'T1' in self.ImageType and self.SeriesDescription and 'post' in self.SeriesDescription:
+        if 'T1' in self.ImageType and self.SeriesDescription and _is_post_contrast(self.SeriesDescription):
             return Modality.T1_POST
         if self.SeriesDescription and 'ECV' in self.SeriesDescription:
             return Modality.ECV
@@ -403,6 +403,12 @@ class Mapping(Image):
         elif self.position_value <= .33: return ('apex'
             if 'lv_myo' in self.anno and 'lv_endo' not in self.anno else 'apical')
         return 'midventricular'
+
+
+def _is_post_contrast(description: str) -> bool:
+    """post-contrast series names, e.g. 'T1 post', 'MAPA T1 SA POS GD', 'pós-contraste'"""
+    import re
+    return re.search(r'post|\bp[oó]s\b|p[oó]s[-_ ]?(gd|contr)|\bgd\b|gado', description.lower()) is not None
 
 
 @dataclass

@@ -5,3 +5,10 @@
 *.nova
 *.egg-info/
 .vscode/*
+# dados de pacientes nunca vão para o repositório
+*.dcm
+DICOMDIR
+*.zip
+*.7z
+resultados*.csv
+comparacao/

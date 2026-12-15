@@ -1,5 +1,7 @@
 # Cardiometry
 
+> **Fork do InCor:** veja [ESTUDO.md](ESTUDO.md) para instalar e rodar o estudo de validação em lote.
+
 ## Installation
 
 Install the latest Python version or use an existing environment with version 3.10 or higher. Clone the repository and install with pip.
